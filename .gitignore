@@ -1,0 +1,9 @@
+node_modules/
+.bun-cache/
+data/
+client/dist/
+server/dist/
+*.tsbuildinfo*
+.DS_Store
+.env
+.env.*

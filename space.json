@@ -1,0 +1,8 @@
+{
+  "description": "Rush Strike Offline: jogo de tiro x1 pra celular, separado do online. Modos BOT (treino), X1 LOCAL (dois jogadores no mesmo aparelho) e RANQUEADA sempre contra a IA (contagem de 10 segundos, sem buscar jogador real e sem Sala X1), com Top Regional de contas reais disputando pontos contra a IA — resultado sincroniza quando tiver internet. Conta nome+senha própria deste jogo, pontos separados do online. Patentes Bronze a Mestre, 4 arenas que mudam a cada rodada, 6 armas, personagens/visuais por patente, gráficos Baixo/Alto, editor de botões. Rodapé v1.0.",
+  "entry": "client/dist/index.html",
+  "name": "Rush Strike Offline",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "rush-strike-offline"
+}

@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: rush-strike-offline
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATA_DIR
+        value: /app/data
+      # Opcional, mas recomendado no plano free: sem Neon, conta e
+      # Top Regional moram só no disco temporário e resetam em
+      # redeploy/restart. Cole a string de conexão de um banco
+      # Neon PRÓPRIO do offline no painel do Render (nunca no
+      # código nem no chat). As tabelas criadas são offline_*,
+      # separadas das do Rush Strike online. A porta vem de
+      # process.env.PORT, injetada pelo Render.
+      - key: NEON_DATABASE_URL
+        sync: false
