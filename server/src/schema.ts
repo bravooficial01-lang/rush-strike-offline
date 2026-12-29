@@ -166,10 +166,12 @@ export const matchQueue = sqliteTable("match_queue", {
 // `profileId` é a chave interna do
 // perfil, nunca mostrada. O rank sai dos pontos, igual ao
 // ranking global. `verified` é o selo de verificado de
-// influenciador: só a conta exata do dono (danielserra) tem,
-// restaurada no servidor com prova de posse (senha certa ou
-// chave salva), dentro ou fora do app; nome parecido nunca
-// ganha selo e conta nova no link público nasce sem selo.
+// influenciador: só a conta exata do dono (danielserra) tem.
+// Neste jogo offline ela já nasce/recupera verificada, Ouro
+// IV 2.135 pontos, Nv. 8 e ID 10000001 ao criar/recuperar com
+// a senha dele (piso único, ver OFFLINE_OWNER_MARK em
+// actions.ts); nome parecido nunca ganha selo e qualquer
+// outra conta nasce Bronze I, sem selo.
 export const profiles = sqliteTable("profiles", {
   profileId: text("profile_id").primaryKey(),
   name: text("name").notNull(),

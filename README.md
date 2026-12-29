@@ -11,7 +11,12 @@ Criado por Daniel Serra. Rodapé do jogo: v1.0.
   internet.
 - Conta nome+senha **própria deste jogo**: pontos, patente e XP
   separados do online. Todo mundo nasce do zero (1.000 pontos,
-  Bronze I).
+  Bronze I) — menos a conta exata do dono (**danielserra**), que
+  já nasce/recupera verificada, Ouro IV com 2.135 pontos, Nv. 8
+  (1.200 XP), 7 vitórias/0 derrotas e ID 10000001, criando ou
+  recuperando com a senha dele. Depois de definida a senha, só
+  ela abre a conta; o piso aplica uma vez e derrota depois
+  derruba os pontos normalmente.
 - 4 arenas que mudam a cada rodada, 6 armas, personagens/visuais
   por patente, gráficos Baixo/Alto e editor de botões.
 

@@ -32,9 +32,11 @@
 // de perfil (ou parecido/cortado) sem o perfil aberto não entra nem
 // ganha selo, e a conta verificada do dono (danielserra) só abre
 // com a senha certa dela ou a chave salva no aparelho dele, dentro
-// ou fora do app (única exceção: a recuperação simplificada de
-// uso único pedida por ele só até 2026-12-28 23:59:59 -03, ver
-// OWNER_SIMPLE_CLAIM_MARK); e as ações têm rate limit (criar perfil/sala, busca, sync)
+// ou fora do app; neste jogo offline, a conta exata dele já
+// nasce/recupera verificada, Ouro IV 2.135 pontos, Nv. 8 e ID
+// 10000001 quando ele cria/recupera com a senha dele (ver
+// OFFLINE_OWNER_MARK) — qualquer outro nome nasce Bronze I, sem
+// selo; e as ações têm rate limit (criar perfil/sala, busca, sync)
 // contra spam. O perfil entra com nome de usuário e senha
 // (sem e-mail), como na v177.
 
@@ -2276,7 +2278,7 @@ const OWNER_RESTORE_POINTS = 2135; // Ouro IV (1.785 + 5 vitórias × 70)
 // janela abaixo: passado o prazo da correção, derrota de
 // verdade pode derrubar ele do Ouro IV normalmente, sem a
 // restauração ficar segurando a patente pra sempre
-const OWNER_RESTORE_XP = 1200; // 900 + 5 vitórias × 60 de XP
+const OWNER_RESTORE_XP = 1200; // 900 + 5 vitórias × 60 de XP = Nv. 8 na curva do jogo
 const OWNER_RESTORE_WINS = 7; // 2 que ele já tinha + 5 da subida
 // janela curta de reivindicação da conta apagada (v218):
 // só até o fim do dia do pedido (2026-12-28 23:59:59 -03)
@@ -2326,6 +2328,24 @@ const OWNER_SIMPLE_CLAIM_MARK = "claim:danielserra:2026-12-28-entrar";
 // da linha dele volta com 10000001 se ninguém mais tiver
 // esse ID — amigo que já adicionou pelo ID continua achando
 const OWNER_PLAYER_ID = 10_000_001;
+// Rush Strike Offline (pedido do dono, 2026-12-29, com print
+// dele: Ouro IV, 2.135 pontos, Nv. 8, verificado): só a conta
+// exata danielserra já nasce/recupera NESTE jogo com o estado
+// dele — verificado, Ouro IV 2.135 pontos, 1.200 XP (Nv. 8),
+// 7 vitórias/0 derrotas, ID 10000001. Ele cria em Criar Conta
+// ou recupera no Entrar com a senha dele (conta ainda sem
+// senha definida neste banco: a senha digitada vira a senha
+// da conta); se a conta já existir aqui sem isso, o piso
+// aplica no primeiro Entrar com a senha certa ou na abertura
+// pela chave salva. Depois de definida a senha, só ela abre
+// a conta, como qualquer outra. O piso aplica UMA vez (marca
+// abaixo, espelhada no Neon do offline junto com as contas):
+// derrota de verdade depois derruba os pontos normalmente,
+// sem a patente ficar segurada pra sempre. Qualquer outro
+// nome nasce Bronze I, 1.000 pontos, Nv. 1, sem selo, e
+// nunca recebe o ID 10000001 (reservado pra ele).
+const OFFLINE_OWNER_MARK = "claim:danielserra:offline-ouro-iv";
+let offlineOwnerFloorApplied = false;
 // janela da restauração pro Ouro IV: 7 dias a partir do
 // relato (2026-12-28 19:16 -03), tempo de publicar no
 // Render/Fly e ele entrar de novo; vencida, o piso volta pro
@@ -2402,20 +2422,140 @@ async function markOwnerRepaired(
     );
   }
 }
-async function restoreOwnerProfile(
-  _ctx: Ctx,
+// ID 10000001 é só do danielserra neste jogo: se outra conta
+// pegou ele antes (criada antes da dele neste banco), ela
+// ganha o próximo ID livre — as amizades dela acompanham o
+// ID novo — e o 10000001 volta pra conta do dono.
+async function claimOwnerPlayerId(ctx: Ctx, now: number): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select().from(schema.profiles);
+  const holders = rows.filter(
+    (a) => a.playerId === OWNER_PLAYER_ID && !isOwnerProfileName(a.name),
+  );
+  if (holders.length === 0) return;
+  let next = Math.max(
+    OWNER_PLAYER_ID + 1,
+    ...rows.map((a) => (a.playerId ?? 0) + 1),
+  );
+  const groups = new Map<string, ProfileRow[]>();
+  for (const holder of holders) {
+    const group = groups.get(nameKey(holder.name)) ?? [];
+    group.push(holder);
+    groups.set(nameKey(holder.name), group);
+  }
+  let friendsMoved = false;
+  for (const group of groups.values()) {
+    const newId = next;
+    next += 1;
+    for (const holder of group) {
+      await db
+        .update(schema.profiles)
+        .set({ playerId: newId, updatedAt: now })
+        .where(eq(schema.profiles.profileId, holder.profileId));
+    }
+    if (!friendsMoved) {
+      friendsMoved = true;
+      await db
+        .update(schema.profileFriends)
+        .set({ requesterPlayerId: newId, updatedAt: now })
+        .where(eq(schema.profileFriends.requesterPlayerId, OWNER_PLAYER_ID));
+      await db
+        .update(schema.profileFriends)
+        .set({ addresseePlayerId: newId, updatedAt: now })
+        .where(eq(schema.profileFriends.addresseePlayerId, OWNER_PLAYER_ID));
+    }
+  }
+}
+
+// Conta exata do dono neste jogo (ver OFFLINE_OWNER_MARK):
+// selo de verificado e ID 10000001 sempre dele; piso de
+// Ouro IV 2.135 pontos / 1.200 XP (Nv. 8) / 7 vitórias uma
+// vez só, sem rebaixar valor maior já jogado aqui e sem
+// apagar derrota já jogada. Só chega aqui com prova de
+// posse (senha certa no Entrar ou chave salva validada) ou
+// na criação/recuperação com a senha dele — nome parecido
+// nunca entra. Outra conta não ganha nada com isto.
+async function applyOfflineOwnerAccount(
+  ctx: Ctx,
   profile: ProfileRow,
-  _now: number,
+  now: number,
+): Promise<ProfileRow> {
+  if (!isOwnerProfileName(profile.name)) return profile;
+  const db = ctx.db<typeof schema>();
+  await claimOwnerPlayerId(ctx, now);
+  const sameName = await sameNameProfiles(ctx, profile.name);
+  const rows = sameName.length > 0 ? sameName : [profile];
+  const floorPending =
+    !offlineOwnerFloorApplied &&
+    !(await ownerRepairMarks(ctx)).has(OFFLINE_OWNER_MARK);
+  const points = Math.max(
+    OWNER_RESTORE_POINTS,
+    ...rows.map((a) => normalizePoints(a.points)),
+  );
+  const xp = Math.max(OWNER_RESTORE_XP, ...rows.map((a) => a.xp));
+  const wins = Math.max(OWNER_RESTORE_WINS, ...rows.map((a) => a.wins));
+  for (const row of rows) {
+    const patch: {
+      verified?: number;
+      playerId?: number;
+      points?: number;
+      xp?: number;
+      wins?: number;
+      updatedAt: number;
+    } = { updatedAt: now };
+    if (row.verified !== 1) patch.verified = 1;
+    if (row.playerId !== OWNER_PLAYER_ID) patch.playerId = OWNER_PLAYER_ID;
+    if (floorPending) {
+      patch.points = points;
+      patch.xp = xp;
+      patch.wins = wins;
+    }
+    if (Object.keys(patch).length > 1) {
+      await db
+        .update(schema.profiles)
+        .set(patch)
+        .where(eq(schema.profiles.profileId, row.profileId));
+    }
+  }
+  if (floorPending) {
+    // registro dele no Top Regional acompanha o piso na
+    // mesma ação, sem rebaixar total maior já sincronizado
+    const playerRows = await db.select().from(schema.players);
+    for (const player of playerRows) {
+      if (!isOwnerProfileName(player.name)) continue;
+      await db
+        .update(schema.players)
+        .set({
+          points: Math.max(points, normalizePoints(player.points)),
+          xp: Math.max(xp, player.xp),
+          wins: Math.max(wins, player.wins),
+          updatedAt: now,
+        })
+        .where(eq(schema.players.token, player.token));
+    }
+    await markOwnerRepaired(ctx, [OFFLINE_OWNER_MARK], now);
+  }
+  offlineOwnerFloorApplied = true;
+  return {
+    ...profile,
+    verified: 1,
+    playerId: OWNER_PLAYER_ID,
+    ...(floorPending ? { points, xp, wins } : {}),
+  };
+}
+
+async function restoreOwnerProfile(
+  ctx: Ctx,
+  profile: ProfileRow,
+  now: number,
   _force = false,
   _claimFloor = false,
 ): Promise<ProfileRow> {
-  // Rush Strike Offline: conta própria deste jogo, pontos
-  // separados do online. Nenhuma restauração de patente/XP/
-  // vitórias do jogo principal acontece aqui — a conta nasce
-  // do zero (1.000 pontos, Bronze I) e sobe jogando contra a
-  // IA. O selo de verificado continua só na conta exata do
-  // dono ao ser criada, como no código clonado.
-  return profile;
+  // Rush Strike Offline: só a conta exata do dono
+  // (danielserra) recebe selo/ID e o piso único de Ouro IV
+  // neste jogo, com prova de posse (ver OFFLINE_OWNER_MARK).
+  // Qualquer outra conta volta como está.
+  return applyOfflineOwnerAccount(ctx, profile, now);
 }
 
 async function profileByKeyRaw(
@@ -2588,6 +2728,11 @@ async function ensurePlayerIds(ctx: Ctx): Promise<void> {
       !claimed.has(PLAYER_ID_START)
     ) {
       claimed.set(PLAYER_ID_START, ownerGroup);
+    } else if (!ownerGroup && !claimed.has(PLAYER_ID_START)) {
+      // ID 10000001 reservado pra conta do dono (danielserra)
+      // neste jogo, mesmo antes de ela existir aqui: outra
+      // conta nunca recebe ele
+      claimed.set(PLAYER_ID_START, []);
     }
     let next =
       Math.max(
@@ -5098,7 +5243,7 @@ export const Actions = {
 
   enterProfile: defineDurableAction({
     description:
-      "Entrar/Criar Conta com nome de usuário e senha (sem e-mail), antes do menu, na conta própria do Rush Strike Offline: Entrar abre direto o perfil existente com a senha certa em qualquer celular; Criar Conta cria perfil novo já com senha, nascendo do zero (1.000 pontos, Bronze I) — pontos, patente e XP são separados do Rush Strike online e nenhuma restauração do jogo principal vale aqui. Devolve a chave do perfil pra ficar salva neste aparelho.",
+      "Entrar/Criar Conta com nome de usuário e senha (sem e-mail), antes do menu, na conta própria do Rush Strike Offline: Entrar abre direto o perfil existente com a senha certa em qualquer celular; Criar Conta cria perfil novo já com senha, nascendo do zero (1.000 pontos, Bronze I) — só a conta exata do dono (danielserra) já nasce/recupera verificada, Ouro IV com 2.135 pontos, Nv. 8 (1.200 XP) e ID 10000001, criando ou recuperando com a senha dele. Devolve a chave do perfil pra ficar salva neste aparelho.",
     request: z.object({
       // "login" = Entrar, "register" = Criar Conta
       mode: z.enum(["login", "register"]),
@@ -5699,11 +5844,25 @@ export const Actions = {
           now < OWNER_CLAIM_UNTIL_MS &&
           claimDeviceProof);
       const ownerSavedRecovery = ownerSavedOnDevice || ownerClaimRecovery;
+      // Rush Strike Offline (pedido do dono, 2026-12-29): a
+      // conta exata danielserra ainda não existe neste banco —
+      // ele recupera no Entrar com a senha dele (a digitada
+      // vira a senha da conta) ou cria em Criar Conta, e já
+      // entra verificado, Ouro IV 2.135 pontos, Nv. 8, ID
+      // 10000001. Depois de definida a senha, só ela abre a
+      // conta. Nome parecido continua usuário não encontrado
+      // no Entrar e conta comum (Bronze I) no Criar Conta.
+      const ownerOfflineClaim = isOwnerProfileName(name);
       // Entrar com nome que não tem perfil: usuário não
       // encontrado, sem rodeio — a tela fica no Entrar (v217:
       // nunca troca sozinha pra Criar Conta) e quem quiser
       // criar conta toca na aba Criar Conta
-      if (args.mode === "login" && !ownerRecovery && !ownerSavedRecovery) {
+      if (
+        args.mode === "login" &&
+        !ownerRecovery &&
+        !ownerSavedRecovery &&
+        !ownerOfflineClaim
+      ) {
         return fail(
           `Usuário não encontrado: não tem conta com o nome ${name}. Confere o nome ou toca em Criar Conta pra criar a tua!`,
           "user_not_found",
@@ -5748,6 +5907,7 @@ export const Actions = {
       if (
         !ownerRecovery &&
         !ownerSavedRecovery &&
+        !ownerOfflineClaim &&
         (truncatedOfSomeone ||
           extendsProfile ||
           (relatedPlayers.length > 0 && !ownsRelatedPlayers))
@@ -5768,6 +5928,7 @@ export const Actions = {
         // recuperação do dono no Entrar não é spam de conta
         // nova: não trava nas tentativas que ele já fez hoje
         !ownerSavedRecovery &&
+        !ownerOfflineClaim &&
         (!(await peekRateLimit(ctx, "create_profile_key", subject, 10, 60 * 60_000, now)) ||
           !(await hitRateLimit(ctx, "create_profile_key", subject, 10, 60 * 60_000, now)))
       ) {
@@ -5792,38 +5953,37 @@ export const Actions = {
           .where(eq(schema.profiles.profileId, profileId))
           .limit(1);
         if (existing[0]) continue;
-        // conta nova só nasce verificada se for o dono com o
-        // nome exato dele: abrindo dentro do app dele
-        // (ownerRecovery), com o perfil exato salvo neste
-        // aparelho dentro da janela de reparo (v217) ou na
-        // janela curta de reivindicação da conta apagada
-        // (v218, ownerSavedRecovery — a linha e a chave
-        // registrada sumiram e só o nome dele sobrou no
-        // ranking/perfil salvo; a senha definida aqui fecha a
-        // janela). Fora dessas janelas, no link público só
-        // digitar o nome dele não ganha selo nenhum, e nome
-        // parecido nunca entra neste caminho: selo/pontos não
-        // vazam pra danielserra1234 nem pra outra conta
-        const ownerCreating =
-          ownerRecovery ||
-          ownerSavedRecovery ||
-          (isOwnerProfileName(name) && ctx.viewer?.isOwner === true);
+        // conta nova só nasce verificada se for o nome exato
+        // do dono (danielserra) criando/recuperando com a
+        // senha dele neste jogo (ver OFFLINE_OWNER_MARK).
+        // Nome parecido nunca entra neste caminho:
+        // selo/pontos não vazam pra danielserra1234 nem pra
+        // outra conta, que nasce Bronze I sem selo.
+        const ownerCreating = ownerOfflineClaim;
         // histórico da recuperação só dos registros do nome
         // EXATO dele no ranking — registro de nome parecido
         // não entra nem sai daqui
-        // Rush Strike Offline: conta nova nasce do zero pra
-        // todo mundo, inclusive o dono — 1.000 pontos, Bronze
-        // I, 0 XP, 0 vitórias/derrotas. Nada do progresso do
-        // jogo online entra aqui; o selo de verificado é a
-        // única marca do dono (verified abaixo).
-        const startPoints = START_POINTS;
+        // Rush Strike Offline: conta nova nasce do zero
+        // (1.000 pontos, Bronze I, 0 XP, 0 vitórias/derrotas)
+        // pra todo mundo — menos a conta exata do dono, que a
+        // pedido dele já nasce/recupera com o estado dele:
+        // verificado, Ouro IV 2.135 pontos, 1.200 XP (Nv. 8),
+        // 7 vitórias/0 derrotas, ID 10000001.
+        const startPoints = ownerCreating
+          ? OWNER_RESTORE_POINTS
+          : START_POINTS;
+        if (ownerCreating) {
+          // ID 10000001 é só dele: se outra conta pegou antes
+          // neste banco, ela ganha o próximo livre aqui
+          await claimOwnerPlayerId(ctx, now);
+        }
         const profile: ProfileRow = {
           profileId,
           name,
           passwordHash: newPasswordHash,
           points: startPoints,
-          xp: 0,
-          wins: 0,
+          xp: ownerCreating ? OWNER_RESTORE_XP : 0,
+          wins: ownerCreating ? OWNER_RESTORE_WINS : 0,
           losses: 0,
           country: "BR",
           verified: ownerCreating ? 1 : 0,
@@ -5831,18 +5991,14 @@ export const Actions = {
           // número livre depois dos IDs que já existem e nunca
           // muda depois. A conta do dono fica com 10000001 se
           // estiver livre.
-          playerId:
-            ownerCreating &&
-            !allProfiles.some(
-              (a) =>
-                a.playerId === OWNER_PLAYER_ID &&
-                !isOwnerProfileName(a.name),
-            )
-              ? OWNER_PLAYER_ID
-              : Math.max(
-                  PLAYER_ID_START - 1,
-                  ...allProfiles.map((a) => a.playerId ?? 0),
-                ) + 1,
+          playerId: ownerCreating
+            ? OWNER_PLAYER_ID
+            : // 10000001 é reservado pro dono: outra conta
+              // começa do 10000002 pra frente
+              Math.max(
+                PLAYER_ID_START,
+                ...allProfiles.map((a) => a.playerId ?? 0),
+              ) + 1,
           avatarBlobKey: null,
           setWeapon: null,
           setRedWeapon: null,
@@ -5873,9 +6029,13 @@ export const Actions = {
               // v223: marca de uso único fecha a janela da
               // recuperação simplificada neste Entrar
               ...(ownerSimpleClaim ? [OWNER_SIMPLE_CLAIM_MARK] : []),
+              // piso do dono neste jogo já aplicado na
+              // criação/recuperação: derrota depois vale
+              OFFLINE_OWNER_MARK,
             ],
             now,
           );
+          offlineOwnerFloorApplied = true;
           // o registro dele no ranking (resetado no Neon)
           // acompanha a recuperação na mesma ação, pra subir
           // pro Neon junto com o perfil
@@ -5889,7 +6049,7 @@ export const Actions = {
                 wins: Math.max(profile.wins, pl.wins),
                 // derrotas preservadas (v216), menos o 0D
                 // confirmado na recuperação de hoje (v223)
-                losses: ownerSimpleClaim
+                losses: ownerCreating
                   ? 0
                   : Math.max(profile.losses, pl.losses),
                 updatedAt: now,
@@ -5918,9 +6078,13 @@ export const Actions = {
           // definida uma vez — a tela avisa isso, sem mandar
           // criar outra conta nem repetir a senha, e cai no
           // lobby já com o mínimo coerente restaurado
-          created: !ownerSavedRecovery,
+          created:
+            !ownerSavedRecovery &&
+            !(ownerOfflineClaim && args.mode === "login"),
           hasPassword: true,
-          passwordDefined: ownerSavedRecovery,
+          passwordDefined:
+            ownerSavedRecovery ||
+            (ownerOfflineClaim && args.mode === "login"),
         };
       }
       return fail("Não consegui criar tua conta agora. Tenta de novo!", null);
